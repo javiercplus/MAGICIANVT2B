@@ -63,3 +63,5 @@ payload.tar.gz
 # Other auto-generated / heavy folders
 /tool-results/
 /download/
+daemon/mouse-tracker/mouse-tracker
+daemon/mouse-tracker/mouse-tracker.exe

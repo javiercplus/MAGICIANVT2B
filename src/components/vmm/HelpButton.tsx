@@ -15,12 +15,12 @@ const ITEMS: { icon: React.ReactNode; title: string; description: string }[] = [
   {
     icon: <Move className="w-3.5 h-3.5" />,
     title: 'Move avatar',
-    description: 'Middle-click drag on the canvas to reposition the avatar.',
+    description: 'Left-click or middle-click drag on the canvas to reposition the avatar.',
   },
   {
     icon: <Rotate3d className="w-3.5 h-3.5" />,
-    title: 'Rotate model',
-    description: 'Hold Ctrl and left-drag over the canvas to rotate the avatar. Use Reset view in the Camera tab to return to the front.',
+    title: 'Rotate & incline model',
+    description: 'Right-click drag (or Ctrl + left-drag) over the canvas to rotate and incline the avatar. Use Reset view in the Camera tab to return to the front.',
   },
   {
     icon: <ZoomIn className="w-3.5 h-3.5" />,
@@ -40,7 +40,7 @@ const ITEMS: { icon: React.ReactNode; title: string; description: string }[] = [
   {
     icon: <MousePointer2 className="w-3.5 h-3.5" />,
     title: 'Gaze tracking',
-    description: 'The avatar follows your mouse. Enable "Capture Outside" to keep tracking when the pointer leaves the window (Esc to exit).',
+    description: 'The avatar follows your mouse. Enable "Global Tracking" to keep tracking when the pointer leaves the window.',
   },
   {
     icon: <Upload className="w-3.5 h-3.5" />,

@@ -4,15 +4,15 @@
 import type * as THREE from 'three';
 
 export const GAZE = {
-  MOUSE_DIVISOR: 1000,
+  MOUSE_DIVISOR: 1200,
   // Web Y is inverted from Unity (top=0). Positive y = look down.
-  Y_BIAS: 0.3,
+  Y_BIAS: 0.15,
   Y_UP_DAMPING: 0.7,
   X_CLAMP: 1,
   Y_CLAMP_LOW: -0.5,
   Y_CLAMP_HIGH: 1.0,
   LOOKAT_Z_OFFSET: 0.6,
-  LERP_SPEED: 6.0,
+  LERP_SPEED: 4.5,
   HEAD_IK_BODY_WEIGHT: 0.2,
   HEAD_IK_HEAD_WEIGHT: 0.5,
   HEAD_ROT_LIMIT_DEG: 40,

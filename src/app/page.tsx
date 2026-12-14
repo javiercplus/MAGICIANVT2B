@@ -56,8 +56,7 @@ export default function Page() {
   const [meta, setMeta] = useState<{ name?: string; authors?: string[] } | null>(null);
 
   const [gazeEnabled, setGazeEnabled] = useState(true);
-  const [captureOutside, setCaptureOutside] = useState(false);
-  const [globalTracking, setGlobalTracking] = useState(false);
+  const [globalTracking, setGlobalTracking] = useState(true);
   const [micEnabled, setMicEnabled] = useState(false);
   const [autoBlinkEnabled, setAutoBlinkEnabled] = useState(true);
   const [randomEyesEnabled, setRandomEyesEnabled] = useState(false);
@@ -90,7 +89,7 @@ export default function Page() {
   const [isDragging, setIsDragging] = useState(false);
   const [controlsHidden, setControlsHidden] = useState(false);
 
-  const { desiredRef, currentRef } = useGazeTracking({ enabled: gazeEnabled, captureOutside, globalTracking });
+  const { desiredRef, currentRef } = useGazeTracking({ enabled: gazeEnabled, globalTracking });
   const { mouthValueRef, level, isReady: micReady, error: micError } = useLipSync(micEnabled);
   const { isRecording, durationSec: recordingSec, start: startRecording, stop: stopRecording, error: recordingError } = useScreenRecording();
   const { offsetRef: avatarOffsetRef, rotationRef, resetView } = useAvatarDrag();
@@ -111,13 +110,6 @@ export default function Page() {
   }, [vmcConfig.receive.enabled, resetView]);
 
   useEffect(() => {
-    if (!gazeEnabled && captureOutside) {
-      setCaptureOutside(false);
-      if (document.pointerLockElement) document.exitPointerLock();
-    }
-  }, [gazeEnabled, captureOutside]);
-
-  useEffect(() => {
     if (!vrmUrl) { setVrmStatus('idle'); return; }
     setVrmStatus('loading');
     setVrmError(null);
@@ -127,7 +119,6 @@ export default function Page() {
     const config = loadConfig();
     if (config) {
       if (config.gazeEnabled !== undefined) setGazeEnabled(config.gazeEnabled);
-      if (config.captureOutside !== undefined) setCaptureOutside(config.captureOutside);
       if (config.globalTracking !== undefined) setGlobalTracking(config.globalTracking);
       if (config.micEnabled !== undefined) setMicEnabled(config.micEnabled);
       if (config.autoBlinkEnabled !== undefined) setAutoBlinkEnabled(config.autoBlinkEnabled);
@@ -389,15 +380,11 @@ export default function Page() {
 
   const handleGlobalTrackingToggle = useCallback((v: boolean) => {
     setGlobalTracking(v);
-    if (v && captureOutside) {
-      setCaptureOutside(false);
-      if (document.pointerLockElement) document.exitPointerLock();
-    }
-  }, [captureOutside]);
+  }, []);
 
   const handleSaveConfig = useCallback(async () => {
     saveConfig({
-      gazeEnabled, captureOutside, globalTracking, micEnabled, autoBlinkEnabled, randomEyesEnabled, randomEyesIntensity, idleSwayEnabled, idleSwayIntensity, greenScreen, chromaColor, lighting, adjust, shader, optimization, mtoon, wind, vmc: vmcConfig, fov, orthographic, zoom
+      gazeEnabled, globalTracking, micEnabled, autoBlinkEnabled, randomEyesEnabled, randomEyesIntensity, idleSwayEnabled, idleSwayIntensity, greenScreen, chromaColor, lighting, adjust, shader, optimization, mtoon, wind, vmc: vmcConfig, fov, orthographic, zoom
     });
     if (vrmUrl && vrmUrl !== DEFAULT_VRM_URL) {
       try {
@@ -408,7 +395,7 @@ export default function Page() {
         console.error('Failed to save VRM blob', e);
       }
     }
-  }, [gazeEnabled, captureOutside, globalTracking, micEnabled, autoBlinkEnabled, randomEyesEnabled, randomEyesIntensity, idleSwayEnabled, idleSwayIntensity, greenScreen, chromaColor, lighting, adjust, shader, optimization, mtoon, wind, vmcConfig, fov, orthographic, zoom, vrmUrl, vrmName]);
+  }, [gazeEnabled, globalTracking, micEnabled, autoBlinkEnabled, randomEyesEnabled, randomEyesIntensity, idleSwayEnabled, idleSwayIntensity, greenScreen, chromaColor, lighting, adjust, shader, optimization, mtoon, wind, vmcConfig, fov, orthographic, zoom, vrmUrl, vrmName]);
 
   const vmcActive = vmcConfig.receive.enabled || vmcConfig.send.enabled;
   const displayVrmName = meta?.name || vrmName;
@@ -461,16 +448,6 @@ export default function Page() {
               <div className="window-body flex flex-col items-center gap-2 py-3">
                 <Loader2 className="w-5 h-5 text-[#003399] animate-spin" />
                 <p className="text-[11px] text-[#222]">Please wait while the avatar loads…</p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {gazeEnabled && captureOutside && !globalTracking && !document.pointerLockElement && (
-          <div className="absolute inset-0 z-10 flex items-end justify-center pb-24 pointer-events-none">
-            <div className="window">
-              <div className="window-body px-3 py-1.5 text-[11px] text-[#111]">
-                Click the canvas to engage pointer lock · Press <strong>Esc</strong> to exit
               </div>
             </div>
           </div>
@@ -586,7 +563,7 @@ export default function Page() {
           <DraggablePanel>
             <ControlPanel
             vrmName={displayVrmName} vrmStatus={vrmStatus} vrmError={effectiveVrmError}
-            gazeEnabled={gazeEnabled} captureOutside={captureOutside} globalTracking={globalTracking}
+            gazeEnabled={gazeEnabled} globalTracking={globalTracking}
             micEnabled={micEnabled} autoBlinkEnabled={autoBlinkEnabled}
             randomEyesEnabled={randomEyesEnabled} randomEyesIntensity={randomEyesIntensity}
             idleSwayEnabled={idleSwayEnabled} idleSwayIntensity={idleSwayIntensity}
@@ -598,7 +575,7 @@ export default function Page() {
             zoom={zoom}
             fov={fov}
             orthographic={orthographic}
-            onGazeToggle={setGazeEnabled} onCaptureOutsideToggle={setCaptureOutside}
+            onGazeToggle={setGazeEnabled}
             onGlobalTrackingToggle={handleGlobalTrackingToggle}
             onMicToggle={setMicEnabled} onAutoBlinkToggle={setAutoBlinkEnabled}
             onRandomEyesToggle={setRandomEyesEnabled} onRandomEyesIntensityChange={setRandomEyesIntensity}

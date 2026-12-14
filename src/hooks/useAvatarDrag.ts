@@ -28,16 +28,21 @@ export function useAvatarDrag(): UseAvatarDragResult {
 
   useEffect(() => {
     const canvas = () => document.querySelector('canvas');
+    let activePointerId: number | null = null;
+    let activeButton: number | null = null;
 
-    const onMouseDown = (e: MouseEvent) => {
+    const onPointerDown = (e: PointerEvent) => {
       const el = canvas();
-      const onCanvas = !!el && el.contains(e.target as Node);
+      const onCanvas = !!el && (e.target === el || el.contains(e.target as Node));
+      if (!onCanvas || !el) return;
 
-      // Ctrl + left drag rotates the model.
-      if (e.button === 0 && e.ctrlKey && onCanvas) {
+      // Ctrl + left drag or right-click drag rotates the model.
+      if ((e.button === 0 && e.ctrlKey) || e.button === 2) {
         e.preventDefault();
         modeRef.current = 'rotate';
         isDraggingRef.current = true;
+        activePointerId = e.pointerId;
+        activeButton = e.button;
         dragStartRef.current = {
           x: e.clientX,
           y: e.clientY,
@@ -46,28 +51,34 @@ export function useAvatarDrag(): UseAvatarDragResult {
           rx: rotationRef.current.x,
           ry: rotationRef.current.y,
         };
-        if (el) el.style.cursor = 'grabbing';
+        try { el.setPointerCapture(e.pointerId); } catch {}
+        el.style.cursor = 'grabbing';
         return;
       }
 
-      // Middle drag repositions the avatar.
-      if (e.button !== 1) return;
-      e.preventDefault();
-      modeRef.current = 'move';
-      isDraggingRef.current = true;
-      dragStartRef.current = {
-        x: e.clientX,
-        y: e.clientY,
-        ox: offsetRef.current.x,
-        oy: offsetRef.current.y,
-        rx: 0,
-        ry: 0,
-      };
-      if (el) el.style.cursor = 'move';
+      // Middle drag or plain left-drag on canvas repositions the avatar.
+      if (e.button === 1 || (e.button === 0 && !e.ctrlKey)) {
+        e.preventDefault();
+        modeRef.current = 'move';
+        isDraggingRef.current = true;
+        activePointerId = e.pointerId;
+        activeButton = e.button;
+        dragStartRef.current = {
+          x: e.clientX,
+          y: e.clientY,
+          ox: offsetRef.current.x,
+          oy: offsetRef.current.y,
+          rx: 0,
+          ry: 0,
+        };
+        try { el.setPointerCapture(e.pointerId); } catch {}
+        el.style.cursor = 'move';
+      }
     };
 
-    const onMouseMove = (e: MouseEvent) => {
+    const onPointerMove = (e: PointerEvent) => {
       if (!isDraggingRef.current) return;
+      if (activePointerId !== null && e.pointerId !== activePointerId) return;
       const dx = e.clientX - dragStartRef.current.x;
       const dy = e.clientY - dragStartRef.current.y;
 
@@ -86,20 +97,24 @@ export function useAvatarDrag(): UseAvatarDragResult {
       }
     };
 
-    const onMouseUp = (e: MouseEvent) => {
+    const endDrag = (e?: PointerEvent) => {
       if (!isDraggingRef.current) return;
-      if (e.button !== 0 && e.button !== 1) return;
-      if (modeRef.current === 'move' && e.button !== 1) return;
-      if (modeRef.current === 'rotate' && e.button !== 0) return;
+      if (e && activePointerId !== null && e.pointerId !== activePointerId) return;
+      if (e && activeButton !== null && e.button !== activeButton && e.type === 'pointerup') return;
+      const el = canvas();
+      if (el && activePointerId !== null) {
+        try { el.releasePointerCapture(activePointerId); } catch {}
+      }
       modeRef.current = null;
       isDraggingRef.current = false;
-      const el = canvas();
+      activePointerId = null;
+      activeButton = null;
       if (el) el.style.cursor = '';
     };
 
     const onContextMenu = (e: MouseEvent) => {
       const el = canvas();
-      if (el && el.contains(e.target as Node)) {
+      if (el && (e.target === el || el.contains(e.target as Node))) {
         e.preventDefault();
       }
     };
@@ -108,16 +123,22 @@ export function useAvatarDrag(): UseAvatarDragResult {
       if (e.button === 1) e.preventDefault();
     };
 
-    window.addEventListener('mousedown', onMouseDown);
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
+    const onWindowBlur = () => endDrag();
+
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
+    window.addEventListener('blur', onWindowBlur);
     window.addEventListener('contextmenu', onContextMenu);
     window.addEventListener('auxclick', onAuxClick);
 
     return () => {
-      window.removeEventListener('mousedown', onMouseDown);
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', endDrag);
+      window.removeEventListener('pointercancel', endDrag);
+      window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('contextmenu', onContextMenu);
       window.removeEventListener('auxclick', onAuxClick);
     };

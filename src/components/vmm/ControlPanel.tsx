@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import {
   MousePointerClick, Mic, Eye, RotateCcw, AlertCircle,
-  Square, Circle, Palette, Crosshair,
+  Square, Circle, Palette,
   Image as ImageIcon, Sun, Activity, Dna, SlidersHorizontal, ZoomIn, Monitor,
   Camera, Focus, Rotate3d, Gauge,
 } from 'lucide-react';
@@ -28,7 +28,6 @@ interface ControlPanelProps {
   vrmStatus: VrmStatus;
   vrmError: string | null;
   gazeEnabled: boolean;
-  captureOutside: boolean;
   globalTracking: boolean;
   micEnabled: boolean;
   autoBlinkEnabled: boolean;
@@ -50,7 +49,6 @@ interface ControlPanelProps {
   fov: number;
   orthographic: boolean;
   onGazeToggle: (v: boolean) => void;
-  onCaptureOutsideToggle: (v: boolean) => void;
   onGlobalTrackingToggle: (v: boolean) => void;
   onMicToggle: (v: boolean) => void;
   onAutoBlinkToggle: (v: boolean) => void;
@@ -80,12 +78,12 @@ function formatDuration(sec: number): string {
 export function ControlPanel(props: ControlPanelProps) {
   const {
     vrmName, vrmStatus, vrmError,
-    gazeEnabled, captureOutside, globalTracking, micEnabled, autoBlinkEnabled, randomEyesEnabled, randomEyesIntensity, idleSwayEnabled, idleSwayIntensity, greenScreen, chromaColor, hasBackground,
+    gazeEnabled, globalTracking, micEnabled, autoBlinkEnabled, randomEyesEnabled, randomEyesIntensity, idleSwayEnabled, idleSwayIntensity, greenScreen, chromaColor, hasBackground,
     micLevel, micReady, micError,
     isRecording, recordingSec,
     lighting, adjust, zoom,
     fov, orthographic,
-    onGazeToggle, onCaptureOutsideToggle, onGlobalTrackingToggle, onMicToggle, onAutoBlinkToggle, onRandomEyesToggle, onRandomEyesIntensityChange, onIdleSwayToggle, onIdleSwayIntensityChange, onGreenScreenToggle, onChromaColorChange,
+    onGazeToggle, onGlobalTrackingToggle, onMicToggle, onAutoBlinkToggle, onRandomEyesToggle, onRandomEyesIntensityChange, onIdleSwayToggle, onIdleSwayIntensityChange, onGreenScreenToggle, onChromaColorChange,
     onLightingChange, onAdjustChange, onZoomChange,
     onFovChange, onOrthographicToggle, onResetView,
     onPickBackground, onClearBackground, onRecordToggle,
@@ -183,16 +181,6 @@ export function ControlPanel(props: ControlPanelProps) {
                   description="Follow cursor even outside the window."
                   checked={globalTracking}
                   onCheckedChange={onGlobalTrackingToggle}
-                  indent
-                />
-              )}
-              {gazeEnabled && !globalTracking && (
-                <ToggleRow
-                  icon={<Crosshair className="w-3.5 h-3.5" />}
-                  label="Capture Outside"
-                  description="Pointer lock: click canvas, Esc to exit."
-                  checked={captureOutside}
-                  onCheckedChange={onCaptureOutsideToggle}
                   indent
                 />
               )}

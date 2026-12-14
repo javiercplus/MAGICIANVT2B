@@ -13,21 +13,21 @@ interface ElectronCursorPos {
 interface ElectronCursorAPI {
   getGlobalCursor?: () => Promise<ElectronCursorPos | null>;
   setGlobalTracking?: (enabled: boolean) => void;
+  syncGlobalCursor?: (x: number, y: number) => void;
   onGlobalCursor?: (callback: (pos: ElectronCursorPos | null) => void) => () => void;
 }
 
 interface UseGazeTrackingOptions {
   enabled: boolean;
-  captureOutside?: boolean;
   globalTracking?: boolean;
 }
 
 export function useGazeTracking(options: UseGazeTrackingOptions) {
-  const { enabled, captureOutside = false, globalTracking = false } = options;
+  const { enabled, globalTracking = false } = options;
   const desiredRef = useRef<GazeTarget>({ x: 0, y: 0 });
   const currentRef = useRef<GazeTarget>({ x: 0, y: 0 });
   const hasMouseRef = useRef(false);
-  const virtualMouseRef = useRef({ x: 0, y: 0 });
+  const inWindowRef = useRef(false);
 
   useEffect(() => {
     const electronApi = (window as unknown as { electronAPI?: ElectronCursorAPI }).electronAPI;
@@ -40,64 +40,55 @@ export function useGazeTracking(options: UseGazeTrackingOptions) {
         clientX, clientY, window.innerWidth, window.innerHeight
       );
     };
-    const updateFromVirtual = () => {
-      const fakeX = window.innerWidth * 0.5 + virtualMouseRef.current.x;
-      const fakeY = window.innerHeight * 0.5 + virtualMouseRef.current.y;
-      desiredRef.current = computeGazeTarget(
-        fakeX, fakeY, window.innerWidth, window.innerHeight
-      );
+
+    const onMouseEnter = (e: MouseEvent) => {
+      if (!enabled) return;
+      inWindowRef.current = true;
+      hasMouseRef.current = true;
+      updateFromAbsolute(e.clientX, e.clientY);
+      if (useGlobal) {
+        electronApi?.syncGlobalCursor?.(e.clientX, e.clientY);
+      }
     };
 
     const onMouseMove = (e: MouseEvent) => {
       if (!enabled) return;
+      inWindowRef.current = true;
       hasMouseRef.current = true;
-      if (document.pointerLockElement) {
-        const sensitivity = 2.0;
-        virtualMouseRef.current.x += e.movementX * sensitivity;
-        virtualMouseRef.current.y += e.movementY * sensitivity;
-        const maxX = window.innerWidth * 0.5 * 2;
-        const maxY = window.innerHeight * 0.5 * 2;
-        virtualMouseRef.current.x = Math.max(-maxX, Math.min(maxX, virtualMouseRef.current.x));
-        virtualMouseRef.current.y = Math.max(-maxY, Math.min(maxY, virtualMouseRef.current.y));
-        updateFromVirtual();
-      } else {
-        virtualMouseRef.current.x = e.clientX - window.innerWidth * 0.5;
-        virtualMouseRef.current.y = e.clientY - window.innerHeight * 0.5;
-        updateFromAbsolute(e.clientX, e.clientY);
+      updateFromAbsolute(e.clientX, e.clientY);
+      if (useGlobal) {
+        electronApi?.syncGlobalCursor?.(e.clientX, e.clientY);
       }
     };
 
     const resetToForward = () => { desiredRef.current = { x: 0, y: 0 }; };
-    const onMouseLeave = () => {
-      if (!enabled || useGlobal || document.pointerLockElement) return;
+    const onMouseLeave = (e: MouseEvent) => {
+      inWindowRef.current = false;
+      if (!enabled) return;
+      if (useGlobal) {
+        electronApi?.syncGlobalCursor?.(e.clientX, e.clientY);
+        return;
+      }
       hasMouseRef.current = false;
       resetToForward();
     };
     const onBlur = () => {
-      if (!enabled || useGlobal || document.pointerLockElement) return;
+      inWindowRef.current = false;
+      if (!enabled || useGlobal) return;
       hasMouseRef.current = false;
       resetToForward();
     };
-    const onPointerLockChange = () => {
-      if (!document.pointerLockElement) virtualMouseRef.current = { x: 0, y: 0 };
-    };
-    const onCanvasClick = (e: MouseEvent) => {
-      if (!enabled || useGlobal || !captureOutside || document.pointerLockElement) return;
-      // Ctrl + left drag rotates the model; never engage pointer lock then.
-      if (e.ctrlKey) return;
-      const canvas = document.querySelector('canvas');
-      (canvas as HTMLElement | null)?.requestPointerLock?.();
-    };
 
+    document.addEventListener('mouseenter', onMouseEnter);
     window.addEventListener('mousemove', onMouseMove);
     document.addEventListener('mouseleave', onMouseLeave);
     window.addEventListener('blur', onBlur);
-    document.addEventListener('pointerlockchange', onPointerLockChange);
-    const canvas = document.querySelector('canvas');
-    canvas?.addEventListener('click', onCanvasClick);
 
     const applyGlobal = (pos: ElectronCursorPos | null) => {
       if (!pos) return;
+      // While the pointer is inside the window, DOM mousemove is 100% pixel-exact
+      // and avoids any IPC/evdev drift.
+      if (inWindowRef.current) return;
       hasMouseRef.current = true;
       updateFromAbsolute(pos.x, pos.y);
     };
@@ -130,14 +121,14 @@ export function useGazeTracking(options: UseGazeTrackingOptions) {
       cancelAnimationFrame(rafId);
       unsubscribe?.();
       if (canPush) electronApi?.setGlobalTracking?.(false);
+      document.removeEventListener('mouseenter', onMouseEnter);
       window.removeEventListener('mousemove', onMouseMove);
       document.removeEventListener('mouseleave', onMouseLeave);
       window.removeEventListener('blur', onBlur);
-      document.removeEventListener('pointerlockchange', onPointerLockChange);
-      canvas?.removeEventListener('click', onCanvasClick);
       hasMouseRef.current = false;
+      inWindowRef.current = false;
     };
-  }, [enabled, captureOutside, globalTracking]);
+  }, [enabled, globalTracking]);
 
   return { desiredRef, currentRef, hasMouseRef };
 }

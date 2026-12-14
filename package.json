@@ -13,6 +13,7 @@
     "db:migrate": "prisma migrate dev",
     "db:reset": "prisma migrate reset",
     "dev:electron": "concurrently \"npm run dev\" \"wait-on http://localhost:4000 && electron .\"",
+    "build:daemon": "cd daemon/mouse-tracker && go build -ldflags=\"-s -w\" -o mouse-tracker .",
     "build:electron": "npm run build && electron-builder",
     "build:electron:vulkan": "npm run build && electron-builder -c.extraMetadata.magicianGpu=vulkan -c.directories.output=dist-vulkan -c.productName=MagicianVT2B-Vulkan"
   },
@@ -27,6 +28,16 @@
       "out/**/*",
       "main.js",
       "preload.js"
+    ],
+    "extraResources": [
+      {
+        "from": "daemon/mouse-tracker",
+        "to": "daemon",
+        "filter": [
+          "mouse-tracker",
+          "mouse-tracker.exe"
+        ]
+      }
     ],
     "linux": {
       "target": "AppImage"

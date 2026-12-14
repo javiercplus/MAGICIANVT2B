@@ -3,6 +3,7 @@ const { ipcRenderer } = require('electron');
 window.electronAPI = {
   getGlobalCursor: () => ipcRenderer.invoke('gaze:get-global-cursor'),
   setGlobalTracking: (enabled) => ipcRenderer.send('gaze:set-tracking', !!enabled),
+  syncGlobalCursor: (x, y) => ipcRenderer.send('gaze:sync-cursor', { x, y }),
   onGlobalCursor: (callback) => {
     const listener = (_event, pos) => callback(pos);
     ipcRenderer.on('gaze:cursor', listener);

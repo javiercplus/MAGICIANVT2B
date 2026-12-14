@@ -202,26 +202,68 @@ function setupWindowResizing() {
 }
 
 // DOM mousemove events only fire while the cursor is over the window. To let
-// the avatar gaze follow the pointer anywhere on the screen, the renderer asks
-// the main process for the global cursor position. We translate screen
-// coordinates into window-local coordinates so the renderer can reuse the same
-// gaze math it uses for in-window mouse events.
-//
-// If we are stuck on native Wayland (relaunch failed) the global cursor is
-// unreadable and getCursorScreenPoint() returns (0,0). Returning that would pin
-// the gaze to a bogus origin, so we return null and let the renderer fall back
-// to in-window tracking.
+// the avatar gaze follow the pointer anywhere on the screen, we run a lightweight
+// Go daemon (mouse-tracker) asynchronously that streams global cursor events
+// over stdout NDJSON and exits automatically when stdin closes or the app quits.
+// If the daemon binary is absent or its backend is unavailable, we fall back to
+// Electron's screen.getCursorScreenPoint() (when not blocked on native Wayland).
 function globalCursorBlocked() {
   return process.platform === 'linux'
     && process.env.MAGICIAN_XWAYLAND !== '1'
     && (!!process.env.WAYLAND_DISPLAY || process.env.XDG_SESSION_TYPE === 'wayland');
 }
 
-function readGlobalCursor(sender) {
-  const win = BrowserWindow.fromWebContents(sender);
-  if (!win || win.isDestroyed() || globalCursorBlocked()) return null;
-  const cursor = screen.getCursorScreenPoint();
+const mouseDaemon = {
+  proc: null,
+  active: false,
+  backend: null,
+  mode: null, // 'abs' | 'rel'
+  absX: 0,
+  absY: 0,
+  relLocalX: null,
+  relLocalY: null,
+  evdevScale: 0.85,
+  lastSyncTs: 0,
+  calibSyncX: null,
+  calibSyncY: null,
+  calibRawX: 0,
+  calibRawY: 0,
+  subscribers: new Map(), // webContents.id -> { sender, timer }
+};
+
+function resolveMouseDaemonPath() {
+  const binName = process.platform === 'win32' ? 'mouse-tracker.exe' : 'mouse-tracker';
+  const candidates = [
+    process.resourcesPath ? path.join(process.resourcesPath, 'daemon', binName) : null,
+    path.join(__dirname, 'daemon', 'mouse-tracker', binName),
+  ].filter(Boolean);
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+function getCursorForWindow(win) {
+  if (!win || win.isDestroyed()) return null;
   const bounds = win.getBounds();
+
+  if (mouseDaemon.active && mouseDaemon.mode === 'abs') {
+    return {
+      x: mouseDaemon.absX - bounds.x,
+      y: mouseDaemon.absY - bounds.y,
+      windowFocused: win.isFocused(),
+    };
+  }
+
+  if (mouseDaemon.active && mouseDaemon.mode === 'rel') {
+    const x = mouseDaemon.relLocalX ?? bounds.width * 0.5;
+    const y = mouseDaemon.relLocalY ?? bounds.height * 0.5;
+    return {
+      x,
+      y,
+      windowFocused: win.isFocused(),
+    };
+  }
+
+  if (globalCursorBlocked()) return null;
+  const cursor = screen.getCursorScreenPoint();
   return {
     x: cursor.x - bounds.x,
     y: cursor.y - bounds.y,
@@ -229,31 +271,204 @@ function readGlobalCursor(sender) {
   };
 }
 
-function setupGlobalCursor() {
-  // The renderer cannot poll reliably on its own: requestAnimationFrame (and
-  // timers) are throttled or paused when the window is unfocused or occluded,
-  // which is exactly when the pointer is outside the window. So the main process
-  // pushes cursor updates on a timer that is not tied to renderer visibility.
-  const timers = new Map();
+function broadcastDaemonCursor() {
+  for (const [id, sub] of mouseDaemon.subscribers.entries()) {
+    const { sender } = sub;
+    if (sender.isDestroyed()) {
+      if (sub.timer) clearInterval(sub.timer);
+      mouseDaemon.subscribers.delete(id);
+      continue;
+    }
+    const win = BrowserWindow.fromWebContents(sender);
+    const pos = getCursorForWindow(win);
+    if (pos) sender.send('gaze:cursor', pos);
+  }
+}
 
+function startMouseDaemon() {
+  if (mouseDaemon.proc) return;
+  const daemonPath = resolveMouseDaemonPath();
+  if (!daemonPath) {
+    if (process.env.DEBUG_GAZE === '1') {
+      console.warn('[MouseDaemon] Binary not found; using Electron cursor fallback.');
+    }
+    return;
+  }
+
+  let proc;
+  try {
+    proc = spawn(daemonPath, ['--rate', '120'], {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+  } catch (err) {
+    console.error('[MouseDaemon] Failed to spawn:', err.message);
+    return;
+  }
+
+  mouseDaemon.proc = proc;
+  let stdoutBuf = '';
+
+  proc.stdout.on('data', (chunk) => {
+    stdoutBuf += chunk.toString('utf8');
+    let nlIdx;
+    while ((nlIdx = stdoutBuf.indexOf('\n')) !== -1) {
+      const line = stdoutBuf.slice(0, nlIdx).trim();
+      stdoutBuf = stdoutBuf.slice(nlIdx + 1);
+      if (!line) continue;
+
+      let msg;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        continue;
+      }
+
+      if (msg.type === 'status') {
+        mouseDaemon.active = !!msg.ok;
+        mouseDaemon.backend = msg.backend || null;
+        if (process.env.DEBUG_GAZE === '1' || !msg.ok) {
+          console.log(`[MouseDaemon] status ok=${mouseDaemon.active} backend=${mouseDaemon.backend}${msg.error ? ` err=${msg.error}` : ''}`);
+        }
+      } else if (msg.type === 'abs') {
+        mouseDaemon.mode = 'abs';
+        mouseDaemon.absX = msg.x;
+        mouseDaemon.absY = msg.y;
+        broadcastDaemonCursor();
+      } else if (msg.type === 'rel') {
+        mouseDaemon.mode = 'rel';
+        const primary = screen.getPrimaryDisplay();
+        const maxW = primary ? primary.bounds.width : 1920;
+        const maxH = primary ? primary.bounds.height : 1080;
+
+        const firstSub = mouseDaemon.subscribers.values().next().value;
+        const win = firstSub ? BrowserWindow.fromWebContents(firstSub.sender) : BrowserWindow.getAllWindows()[0];
+        const b = win && !win.isDestroyed() ? win.getBounds() : { x: 0, y: 0, width: 1280, height: 720 };
+
+        if (mouseDaemon.relLocalX === null || mouseDaemon.relLocalY === null) {
+          mouseDaemon.relLocalX = b.width * 0.5;
+          mouseDaemon.relLocalY = b.height * 0.5;
+        }
+
+        // Only accumulate raw deltas for calibration while the pointer is actively
+        // inside the window (recent sync); otherwise outside-window motion would
+        // skew the pixel-to-evdev ratio.
+        if (Date.now() - mouseDaemon.lastSyncTs < 100) {
+          mouseDaemon.calibRawX += msg.dx || 0;
+          mouseDaemon.calibRawY += msg.dy || 0;
+        } else {
+          mouseDaemon.calibSyncX = null;
+          mouseDaemon.calibRawX = 0;
+          mouseDaemon.calibRawY = 0;
+        }
+
+        // Clamp to the physical display area so hitting screen edges never builds
+        // up virtual overshoot that desyncs the cursor when moving back.
+        const minX = b.x !== 0 ? -b.x : -Math.max(0, (maxW - b.width) * 0.5);
+        const maxX = b.x !== 0 ? maxW - b.x : b.width + Math.max(0, (maxW - b.width) * 0.5);
+        const minY = b.y !== 0 ? -b.y : -Math.max(0, (maxH - b.height) * 0.5);
+        const maxY = b.y !== 0 ? maxH - b.y : b.height + Math.max(0, (maxH - b.height) * 0.5);
+
+        mouseDaemon.relLocalX = Math.max(minX, Math.min(maxX, mouseDaemon.relLocalX + (msg.dx || 0) * mouseDaemon.evdevScale));
+        mouseDaemon.relLocalY = Math.max(minY, Math.min(maxY, mouseDaemon.relLocalY + (msg.dy || 0) * mouseDaemon.evdevScale));
+        broadcastDaemonCursor();
+      }
+    }
+  });
+
+  proc.stderr.on('data', (chunk) => {
+    if (process.env.DEBUG_GAZE === '1') {
+      console.error('[MouseDaemon stderr]', chunk.toString('utf8').trim());
+    }
+  });
+
+  proc.on('exit', () => {
+    if (mouseDaemon.proc === proc) {
+      mouseDaemon.proc = null;
+      mouseDaemon.active = false;
+    }
+  });
+}
+
+function stopMouseDaemon() {
+  const proc = mouseDaemon.proc;
+  if (!proc) return;
+  mouseDaemon.proc = null;
+  mouseDaemon.active = false;
+
+  try {
+    proc.stdin.end();
+  } catch {}
+  try {
+    proc.kill('SIGTERM');
+  } catch {}
+
+  const killTimer = setTimeout(() => {
+    try {
+      if (!proc.killed) proc.kill('SIGKILL');
+    } catch {}
+  }, 300);
+  if (killTimer.unref) killTimer.unref();
+}
+
+function readGlobalCursor(sender) {
+  const win = BrowserWindow.fromWebContents(sender);
+  return getCursorForWindow(win);
+}
+
+function setupGlobalCursor() {
   const stop = (id) => {
-    const timer = timers.get(id);
-    if (timer) { clearInterval(timer); timers.delete(id); }
+    const sub = mouseDaemon.subscribers.get(id);
+    if (sub) {
+      if (sub.timer) clearInterval(sub.timer);
+      mouseDaemon.subscribers.delete(id);
+    }
   };
 
   ipcMain.handle('gaze:get-global-cursor', (event) => readGlobalCursor(event.sender));
+
+  // Keep relative-mode daemon calibrated to the exact window-local cursor
+  // whenever the pointer moves inside the Electron window, and auto-learn
+  // the raw evdev-to-pixel scale factor.
+  ipcMain.on('gaze:sync-cursor', (_event, pos) => {
+    if (!pos || typeof pos.x !== 'number' || typeof pos.y !== 'number') return;
+    const now = Date.now();
+    if (now - mouseDaemon.lastSyncTs < 100 && mouseDaemon.calibSyncX !== null && mouseDaemon.calibSyncY !== null) {
+      const dPix = Math.hypot(pos.x - mouseDaemon.calibSyncX, pos.y - mouseDaemon.calibSyncY);
+      const dRaw = Math.hypot(mouseDaemon.calibRawX, mouseDaemon.calibRawY);
+      if (dPix > 12 && dRaw > 12) {
+        const ratio = Math.max(0.25, Math.min(2.5, dPix / dRaw));
+        mouseDaemon.evdevScale = mouseDaemon.evdevScale * 0.8 + ratio * 0.2;
+        mouseDaemon.calibSyncX = pos.x;
+        mouseDaemon.calibSyncY = pos.y;
+        mouseDaemon.calibRawX = 0;
+        mouseDaemon.calibRawY = 0;
+      }
+    } else {
+      mouseDaemon.calibSyncX = pos.x;
+      mouseDaemon.calibSyncY = pos.y;
+      mouseDaemon.calibRawX = 0;
+      mouseDaemon.calibRawY = 0;
+    }
+    mouseDaemon.lastSyncTs = now;
+    mouseDaemon.relLocalX = pos.x;
+    mouseDaemon.relLocalY = pos.y;
+  });
 
   ipcMain.on('gaze:set-tracking', (event, enabled) => {
     const sender = event.sender;
     stop(sender.id);
     if (!enabled) return;
 
+    // Fallback polling timer for when the Go daemon is inactive/unavailable.
     const timer = setInterval(() => {
       if (sender.isDestroyed()) { stop(sender.id); return; }
+      if (mouseDaemon.active) return;
       const pos = readGlobalCursor(sender);
       if (pos) sender.send('gaze:cursor', pos);
     }, 16);
-     timers.set(sender.id, timer);
+
+    mouseDaemon.subscribers.set(sender.id, { sender, timer });
   });
 }
 
@@ -475,6 +690,7 @@ if (!relaunchedOnX11) {
     setupGlobalCursor();
     setupVmc();
     createWindow();
+    setImmediate(startMouseDaemon);
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
@@ -483,7 +699,12 @@ if (!relaunchedOnX11) {
     });
   });
 
+  app.on('before-quit', stopMouseDaemon);
+  app.on('will-quit', stopMouseDaemon);
+  process.on('exit', stopMouseDaemon);
+
   app.on('window-all-closed', () => {
+    stopMouseDaemon();
     if (process.platform !== 'darwin') {
       app.quit();
     }
