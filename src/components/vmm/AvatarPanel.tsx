@@ -270,7 +270,7 @@ export function AvatarPanel({
                 Drag a <strong>.vrm</strong> anywhere in the window, or click <strong>Open .vrm…</strong>
               </p>
               <p className="text-[10px] text-[#555555] leading-snug">
-                Middle-drag moves the avatar. Ctrl + left-drag rotates it. Both are reset from Camera → Reset view.
+                Left-drag (or middle-drag) moves the avatar. Right-drag (or Ctrl + left-drag) rotates &amp; inclines it. Middle wheel zooms. Reset from Camera → Reset view.
               </p>
             </fieldset>
           </article>
