@@ -27,6 +27,23 @@ jobs:
           node-version: 20
           cache: 'npm'
 
+      - name: Setup Go
+        if: hashFiles('daemon/mouse-tracker/go.mod') != ''
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: 'daemon/mouse-tracker/go.mod'
+          cache: false
+
+      - name: Build Go Mouse Daemon (Linux)
+        if: hashFiles('daemon/mouse-tracker/go.mod') != '' && matrix.os == 'ubuntu-latest'
+        working-directory: daemon/mouse-tracker
+        run: go build -ldflags="-s -w" -o mouse-tracker .
+
+      - name: Build Go Mouse Daemon (Windows)
+        if: hashFiles('daemon/mouse-tracker/go.mod') != '' && matrix.os == 'windows-latest'
+        working-directory: daemon/mouse-tracker
+        run: go build -ldflags="-s -w" -o mouse-tracker.exe .
+
       - name: Install dependencies
         run: npm install
 
