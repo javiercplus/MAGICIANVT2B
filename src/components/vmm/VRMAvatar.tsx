@@ -87,6 +87,7 @@ export function VRMAvatar(props: VRMAvatarProps) {
 
   // Normalized lookup map of expression names registered on the VRM (e.g. "browinnerup" -> "BrowInnerUp")
   const expressionLookupRef = useRef<Record<string, string>>({});
+  const vmcSmoothedExprRef = useRef<Record<string, number>>({});
 
   const boneMapRef = useRef<Partial<Record<VRMHumanBoneName, THREE.Object3D>>>({});
   const headBoneRef = useRef<THREE.Object3D | null>(null);
@@ -119,6 +120,7 @@ export function VRMAvatar(props: VRMAvatarProps) {
       hipsBoneRef.current.position.copy(initialHipsPosRef.current);
     }
     senderInitialHipsPosRef.current = null;
+    vmcSmoothedExprRef.current = {};
 
     const group = groupRef.current;
     if (group) {
@@ -216,6 +218,7 @@ export function VRMAvatar(props: VRMAvatarProps) {
           initialHipsPosRef.current.copy(hipsBoneRef.current.position);
         }
         senderInitialHipsPosRef.current = null;
+    vmcSmoothedExprRef.current = {};
 
         applyStandPose(vrm);
         vrm0Ref.current = isVRM0(vrm);
@@ -412,9 +415,16 @@ export function VRMAvatar(props: VRMAvatarProps) {
       if (!recvCfg.applyHipsPosition && hipsBoneRef.current) {
         hipsBoneRef.current.position.copy(initialHipsPosRef.current);
         senderInitialHipsPosRef.current = null;
+    vmcSmoothedExprRef.current = {};
+      }
+
+      // Block jaw bone when facial blendshapes are active so Jaw bone + JawOpen/aa never double-open the mouth.
+      if (recvCfg.applyBlendShape && boneMap.jaw) {
+        boneMap.jaw.quaternion.identity();
       }
 
       for (const [rawBoneName, pose] of Object.entries(vmcReceivedState.bones)) {
+        if (rawBoneName === 'jaw' && recvCfg.applyBlendShape) continue;
         const category = BONE_CATEGORY[rawBoneName];
         if (!category) continue;
         if (category === 'upperBody' && !recvCfg.applyUpperBody) continue;
@@ -519,7 +529,40 @@ export function VRMAvatar(props: VRMAvatarProps) {
           );
         };
 
-        for (const [rawName, val] of Object.entries(vmcReceivedState.blendshapes)) {
+        const gain = typeof recvCfg.blendShapeGain === 'number' ? recvCfg.blendShapeGain : 1;
+        const VOWEL_KEYS = new Set(['a', 'aa', 'i', 'ih', 'u', 'ou', 'e', 'ee', 'o', 'oh']);
+        const HAPPY_KEYS = new Set(['happy', 'joy', 'fclalljoy', 'fchappy']);
+        const SURPRISED_KEYS = new Set(['surprised', 'fclallsurprised']);
+
+        // Read JawOpen & MouthClose upfront: subtract MouthClose * 0.85 from JawOpen
+        // so closed lips stay closed even with resting jaw tracker noise.
+        let mouthCloseVal = 0;
+        let jawOpenRaw = 0;
+        for (const [k, v] of Object.entries(vmcReceivedState.blendshapes)) {
+          const nk = normalizeExpressionKey(k);
+          if (nk === 'mouthclose') mouthCloseVal = Math.max(mouthCloseVal, v);
+          if (nk === 'jawopen') jawOpenRaw = Math.max(jawOpenRaw, v);
+        }
+        const effectiveJaw = Math.max(0, jawOpenRaw - mouthCloseVal * 0.85);
+        const hasNativeJawOpen =
+          recvCfg.usePerfectSync &&
+          !!(resolveModelExpr('JawOpen') || resolveModelExpr('jawOpen'));
+        const jawOpenActive = hasNativeJawOpen && effectiveJaw > 0.02;
+
+        for (const [rawName, rawVal] of Object.entries(vmcReceivedState.blendshapes)) {
+          const normRaw = normalizeExpressionKey(rawName);
+          // Avoid double-driving mouth openness when native Perfect Sync JawOpen is active.
+          if (jawOpenActive && VOWEL_KEYS.has(normRaw)) {
+            continue;
+          }
+
+          let val = rawVal;
+          if (normRaw === 'jawopen') {
+            val = Math.min(1, effectiveJaw * gain);
+          } else if (!normRaw.startsWith('eyeblink') && normRaw !== 'blink' && normRaw !== 'blinkleft' && normRaw !== 'blinkright') {
+            val = Math.min(1, rawVal * gain);
+          }
+
           const mapped = mapReceivedBlendShapeNames(rawName, {
             usePerfectSync: recvCfg.usePerfectSync,
             perfectSyncFallback: recvCfg.perfectSyncFallback,
@@ -546,21 +589,63 @@ export function VRMAvatar(props: VRMAvatarProps) {
           }
         }
 
-        em.resetValues();
-        for (const [exprName, w] of Object.entries(nextWeights)) {
-          try {
-            em.setValue(exprName, w);
-          } catch {}
+        // Standard VRM fallback clean mix: compensate for happy/surprised mouth opening,
+        // keep at most the top 2 dominant vowels, and normalize their sum to <= 1.0.
+        if (!hasNativeJawOpen) {
+          let happyWeight = 0;
+          let surprisedWeight = 0;
+          const vowelEntries: Array<[string, number]> = [];
+
+          for (const [exprName, w] of Object.entries(nextWeights)) {
+            const nk = normalizeExpressionKey(exprName);
+            if (HAPPY_KEYS.has(nk)) happyWeight = Math.max(happyWeight, w);
+            else if (SURPRISED_KEYS.has(nk)) surprisedWeight = Math.max(surprisedWeight, w);
+            else if (VOWEL_KEYS.has(nk)) vowelEntries.push([exprName, w]);
+          }
+
+          if (vowelEntries.length > 0) {
+            const vocalScale = 1 - Math.max(happyWeight, surprisedWeight) * 0.45;
+            for (const entry of vowelEntries) {
+              entry[1] *= vocalScale;
+            }
+            vowelEntries.sort((a, b) => b[1] - a[1]);
+
+            for (let i = 2; i < vowelEntries.length; i++) {
+              delete nextWeights[vowelEntries[i][0]];
+            }
+
+            const top = vowelEntries.slice(0, 2);
+            const topSum = top.reduce((acc, [, w]) => acc + w, 0);
+            const normScale = topSum > 1 ? 1 / topSum : 1;
+            for (const [exprName, w] of top) {
+              nextWeights[exprName] = w * normScale;
+            }
+          }
         }
 
-        if (mouthValueRef.current && mouthValueRef.current > 0.02) {
-          try {
-            em.setValue(LIPSYNC.MOUTH_OPEN_PRESET, mouthValueRef.current);
-          } catch {}
+        // Temporal exponential lerp to eliminate webcam/phone jitter; VMC has priority over mic lip-sync.
+        const exprLerp = 1 - Math.exp(-25 * dt);
+        const smoothed = vmcSmoothedExprRef.current;
+        const allNames = new Set([...Object.keys(smoothed), ...Object.keys(nextWeights)]);
+
+        em.resetValues();
+        for (const exprName of allNames) {
+          const prev = smoothed[exprName] ?? 0;
+          const target = nextWeights[exprName] ?? 0;
+          const next = THREE.MathUtils.lerp(prev, target, exprLerp);
+          if (next < 1e-4 && target === 0) {
+            delete smoothed[exprName];
+          } else {
+            smoothed[exprName] = next;
+            try {
+              em.setValue(exprName, next);
+            } catch {}
+          }
         }
         expressionsDirty = true;
       }
     } else {
+      vmcSmoothedExprRef.current = {};
       const face = faceWeights;
       for (const name in face) {
         try { vrm.expressionManager?.setValue(name, face[name]); } catch {}

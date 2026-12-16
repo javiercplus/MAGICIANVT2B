@@ -154,6 +154,7 @@ export interface VmcReceiveConfig {
   applyBlendShape: boolean;
   usePerfectSync: boolean; // VMagicMirror: "Use Perfect Sync" (52 ARKit BlendShapeClips via External Tracking / VMC)
   perfectSyncFallback: boolean; // Fallback to standard VRM expressions when model lacks Perfect Sync clips
+  blendShapeGain?: number; // Multiplier for incoming facial blendshapes (default 1.0)
   smoothPose: boolean;     // VMagicMirror: "Smooth Received Pose"
   // Axis Inversion / Coordinate Calibration
   invertX: boolean;        // Pitch (X rotation)
@@ -200,6 +201,7 @@ export const DEFAULT_VMC_CONFIG: VmcConfig = {
     applyBlendShape: true,
     usePerfectSync: true,
     perfectSyncFallback: true,
+    blendShapeGain: 1,
     smoothPose: true,
     invertX: false,
     invertY: true,
@@ -640,16 +642,13 @@ function handleOscMessage(msg: OscMessage): boolean {
     const name = String(args[0]);
     const val = Math.max(0, Math.min(1, Number(args[1]) || 0));
     vmcReceivedState.stagingBlendshapes[name] = val;
-    vmcReceivedState.blendshapes[name] = val;
-    if (isPerfectSyncClipName(name)) {
-      recountPerfectSyncChannels();
-    }
     return true;
   }
 
   // VMC BlendShape commit: /VMC/Ext/Blend/Apply
   if (address === '/VMC/Ext/Blend/Apply') {
     vmcReceivedState.blendshapes = { ...vmcReceivedState.stagingBlendshapes };
+    vmcReceivedState.stagingBlendshapes = {};
     recountPerfectSyncChannels();
     return true;
   }

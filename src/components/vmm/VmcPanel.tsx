@@ -332,6 +332,23 @@ export function VmcPanel({
                       />
                     </div>
 
+                    <div className="flex items-center justify-between gap-2 pt-0.5">
+                      <label htmlFor="vmc-recv-gain" className="text-[10.5px] text-[#222] shrink-0">
+                        Facial Gain ({Math.round((receive.blendShapeGain ?? 1) * 100)}%)
+                      </label>
+                      <input
+                        id="vmc-recv-gain"
+                        type="range"
+                        min={0.2}
+                        max={1.5}
+                        step={0.05}
+                        value={receive.blendShapeGain ?? 1}
+                        disabled={!receive.applyBlendShape}
+                        onChange={(e) => setReceive('blendShapeGain', parseFloat(e.target.value))}
+                        className="w-28"
+                      />
+                    </div>
+
                     <p className="text-[10px] text-[#444] leading-snug">
                       Compatible with <strong>VMagicMirror</strong> (Ex.Tracker → Use Perfect Sync),{' '}
                       <strong>HANA_Tool</strong>, <strong>Vear</strong> &amp; <strong>Luppet</strong>.
