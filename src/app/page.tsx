@@ -19,7 +19,7 @@ import { useLipSync } from '@/hooks/useLipSync';
 import { useScreenRecording } from '@/hooks/useScreenRecording';
 import { useAvatarDrag } from '@/hooks/useAvatarDrag';
 import { cn } from '@/lib/utils';
-import { DEFAULT_LIGHTING, DEFAULT_ADJUST, DEFAULT_SHADER, DEFAULT_OPTIMIZATION, DEFAULT_WIND, DEFAULT_MTOON, matchFaceEmotion, CAMERA, GREEN_SCREEN, ZOOM, type LightingConfig, type AdjustConfig, type ShaderConfig, type OptimizationConfig, type Telemetry, type WindConfig, type MToonConfig, type CameraHome, type FacePreset, type ShaderPreset } from '@/lib/vrm/constants';
+import { DEFAULT_LIGHTING, DEFAULT_ADJUST, DEFAULT_SHADER, DEFAULT_OPTIMIZATION, DEFAULT_WIND, DEFAULT_MTOON, LIPSYNC, matchFaceEmotion, CAMERA, GREEN_SCREEN, ZOOM, type LightingConfig, type AdjustConfig, type ShaderConfig, type OptimizationConfig, type Telemetry, type WindConfig, type MToonConfig, type CameraHome, type FacePreset, type ShaderPreset } from '@/lib/vrm/constants';
 import { isPerfectSyncClipName, PERFECT_SYNC_CLIP_NAMES, resolvePerfectSyncClipName } from '@/lib/vmc/vmc';
 import type { LoadVRMResult, VrmMeshItem } from '@/lib/vrm/loadVRM';
 import { saveVrmToIndexedDB, loadVrmFromIndexedDB, saveConfig, loadConfig } from '@/lib/storage';
@@ -58,6 +58,7 @@ export default function Page() {
   const [captureOutside, setCaptureOutside] = useState(false);
   const [globalTracking, setGlobalTracking] = useState(false);
   const [micEnabled, setMicEnabled] = useState(false);
+  const [micVolume, setMicVolume] = useState<number>(LIPSYNC.DEFAULT_MIC_VOLUME);
   const [autoBlinkEnabled, setAutoBlinkEnabled] = useState(true);
   const [randomEyesEnabled, setRandomEyesEnabled] = useState(false);
   const [randomEyesIntensity, setRandomEyesIntensity] = useState(0.15);
@@ -88,7 +89,7 @@ export default function Page() {
   const [controlsHidden, setControlsHidden] = useState(false);
 
   const { desiredRef, currentRef } = useGazeTracking({ enabled: gazeEnabled, captureOutside, globalTracking });
-  const { mouthValueRef, level, isReady: micReady, error: micError } = useLipSync(micEnabled);
+  const { mouthValueRef, vowelWeightsRef, level, isReady: micReady, error: micError } = useLipSync(micEnabled, micVolume);
   const { isRecording, durationSec: recordingSec, start: startRecording, stop: stopRecording, error: recordingError } = useScreenRecording();
   const { offsetRef: avatarOffsetRef, rotationRef, resetView } = useAvatarDrag();
   const cameraHomeRef = useRef<CameraHome | null>(null);
@@ -118,6 +119,9 @@ export default function Page() {
       if (config.captureOutside !== undefined) setCaptureOutside(config.captureOutside);
       if (config.globalTracking !== undefined) setGlobalTracking(config.globalTracking);
       if (config.micEnabled !== undefined) setMicEnabled(config.micEnabled);
+      if (typeof config.micVolume === 'number') {
+        setMicVolume(Math.min(Math.max(config.micVolume, LIPSYNC.MIC_VOLUME_MIN), LIPSYNC.MIC_VOLUME_MAX));
+      }
       if (config.autoBlinkEnabled !== undefined) setAutoBlinkEnabled(config.autoBlinkEnabled);
       if (config.randomEyesEnabled !== undefined) setRandomEyesEnabled(config.randomEyesEnabled);
       if (config.randomEyesIntensity !== undefined) setRandomEyesIntensity(config.randomEyesIntensity);
@@ -386,7 +390,7 @@ export default function Page() {
 
   const handleSaveConfig = useCallback(async () => {
     saveConfig({
-      gazeEnabled, captureOutside, globalTracking, micEnabled, autoBlinkEnabled, randomEyesEnabled, randomEyesIntensity, idleSwayEnabled, idleSwayIntensity, greenScreen, chromaColor, lighting, adjust, shader, optimization, mtoon, wind, fov, orthographic, zoom
+      gazeEnabled, captureOutside, globalTracking, micEnabled, micVolume, autoBlinkEnabled, randomEyesEnabled, randomEyesIntensity, idleSwayEnabled, idleSwayIntensity, greenScreen, chromaColor, lighting, adjust, shader, optimization, mtoon, wind, fov, orthographic, zoom
     });
     if (vrmUrl && vrmUrl !== DEFAULT_VRM_URL) {
       try {
@@ -397,7 +401,7 @@ export default function Page() {
         console.error('Failed to save VRM blob', e);
       }
     }
-  }, [gazeEnabled, captureOutside, globalTracking, micEnabled, autoBlinkEnabled, randomEyesEnabled, randomEyesIntensity, idleSwayEnabled, idleSwayIntensity, greenScreen, chromaColor, lighting, adjust, shader, optimization, mtoon, wind, fov, orthographic, zoom, vrmUrl, vrmName]);
+  }, [gazeEnabled, captureOutside, globalTracking, micEnabled, micVolume, autoBlinkEnabled, randomEyesEnabled, randomEyesIntensity, idleSwayEnabled, idleSwayIntensity, greenScreen, chromaColor, lighting, adjust, shader, optimization, mtoon, wind, fov, orthographic, zoom, vrmUrl, vrmName]);
 
   const displayVrmName = meta?.name || vrmName;
   const headerStatus = vrmStatus === 'loaded'
@@ -418,7 +422,7 @@ export default function Page() {
             randomEyesEnabled={randomEyesEnabled} randomEyesIntensity={randomEyesIntensity}
             idleSwayEnabled={idleSwayEnabled} idleSwayIntensity={idleSwayIntensity}
             gazeDesiredRef={desiredRef} gazeCurrentRef={currentRef}
-            mouthValueRef={mouthValueRef} avatarOffsetRef={avatarOffsetRef}
+            mouthValueRef={mouthValueRef} vowelWeightsRef={vowelWeightsRef} avatarOffsetRef={avatarOffsetRef}
             faceWeights={faceWeights}
             rotationRef={rotationRef}
             cameraHomeRef={cameraHomeRef}
@@ -549,7 +553,7 @@ export default function Page() {
             <ControlPanel
             vrmName={displayVrmName} vrmStatus={vrmStatus} vrmError={effectiveVrmError}
             gazeEnabled={gazeEnabled} captureOutside={captureOutside} globalTracking={globalTracking}
-            micEnabled={micEnabled} autoBlinkEnabled={autoBlinkEnabled}
+            micEnabled={micEnabled} micVolume={micVolume} autoBlinkEnabled={autoBlinkEnabled}
             randomEyesEnabled={randomEyesEnabled} randomEyesIntensity={randomEyesIntensity}
             idleSwayEnabled={idleSwayEnabled} idleSwayIntensity={idleSwayIntensity}
             greenScreen={greenScreen} chromaColor={chromaColor} hasBackground={!!backgroundImageUrl}
@@ -562,7 +566,7 @@ export default function Page() {
             orthographic={orthographic}
             onGazeToggle={setGazeEnabled} onCaptureOutsideToggle={setCaptureOutside}
             onGlobalTrackingToggle={handleGlobalTrackingToggle}
-            onMicToggle={setMicEnabled} onAutoBlinkToggle={setAutoBlinkEnabled}
+            onMicToggle={setMicEnabled} onMicVolumeChange={setMicVolume} onAutoBlinkToggle={setAutoBlinkEnabled}
             onRandomEyesToggle={setRandomEyesEnabled} onRandomEyesIntensityChange={setRandomEyesIntensity}
             onIdleSwayToggle={setIdleSwayEnabled} onIdleSwayIntensityChange={setIdleSwayIntensity}
             onGreenScreenToggle={setGreenScreen}

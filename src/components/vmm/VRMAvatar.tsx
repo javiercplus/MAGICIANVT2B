@@ -14,8 +14,8 @@ import {
   applyStandPose,
   isVRM0,
 } from '@/lib/vrm/gazeMath';
-import { GAZE, LIPSYNC, AUTO_BLINK, SCENE, PHYSICS_INTERVAL } from '@/lib/vrm/constants';
-import type { GazeTarget, ShaderConfig, OptimizationConfig, MToonConfig, ModelRotation, WindConfig, CameraHome } from '@/lib/vrm/constants';
+import { GAZE, LIPSYNC, AUTO_BLINK, SCENE, PHYSICS_INTERVAL, ZERO_VOWEL_WEIGHTS } from '@/lib/vrm/constants';
+import type { GazeTarget, ShaderConfig, OptimizationConfig, MToonConfig, ModelRotation, WindConfig, CameraHome, VowelWeights } from '@/lib/vrm/constants';
 import { createVRMFXUniforms, applyVRMMaterialFX, updateVRMFX, updateVRMOutline } from '@/lib/vrm/materialFX';
 import { applyLowPowerMaterials, updateVRMSelective } from '@/lib/vrm/optimization';
 import { applyMToonLook, prepareSceneMaterials } from '@/lib/vrm/mtoon';
@@ -38,6 +38,7 @@ interface VRMAvatarProps {
   gazeDesiredRef: React.RefObject<GazeTarget>;
   gazeCurrentRef: React.RefObject<GazeTarget>;
   mouthValueRef: React.RefObject<number>;
+  vowelWeightsRef?: React.RefObject<VowelWeights>;
   avatarOffsetRef: React.RefObject<THREE.Vector3>;
   faceWeights: Record<string, number>;
   meshVisibility?: Record<string, boolean>;
@@ -49,7 +50,7 @@ export function VRMAvatar(props: VRMAvatarProps) {
   const {
     vrmUrl, gazeEnabled, autoBlinkEnabled, randomEyesEnabled, randomEyesIntensity, idleSwayEnabled, idleSwayIntensity,
     shaderConfig, optimization, mtoon, wind, rotationRef, cameraHomeRef,
-    gazeDesiredRef, gazeCurrentRef, mouthValueRef, avatarOffsetRef, faceWeights, meshVisibility,
+    gazeDesiredRef, gazeCurrentRef, mouthValueRef, vowelWeightsRef, avatarOffsetRef, faceWeights, meshVisibility,
     onLoaded, onError,
   } = props;
 
@@ -58,6 +59,7 @@ export function VRMAvatar(props: VRMAvatarProps) {
   const fxUniforms = useRef(createVRMFXUniforms());
   const vrmRef = useRef<VRM | null>(null);
   const lastMouthRef = useRef(0);
+  const lastVowelsRef = useRef<VowelWeights>({ ...ZERO_VOWEL_WEIGHTS });
   const lastBlinkRef = useRef(0);
   const lastFaceRef = useRef<Record<string, number>>(faceWeights);
   const vrm0Ref = useRef(false);
@@ -116,6 +118,7 @@ export function VRMAvatar(props: VRMAvatarProps) {
         // pose from the previous avatar, and physics accumulators reset.
         blinkStateRef.current = { elapsed: 0, nextDelay: randomNextBlinkDelay() };
         lastMouthRef.current = 0;
+        lastVowelsRef.current = { ...ZERO_VOWEL_WEIGHTS };
         lastBlinkRef.current = 0;
         physicsAccRef.current = 0;
         // Post-processing tone maps once (OutputPass). Materials must not do it
@@ -253,9 +256,25 @@ export function VRMAvatar(props: VRMAvatarProps) {
     lastFaceRef.current = face;
 
     const wantMouth = mouthValueRef.current ?? 0;
-    try {
-      vrm.expressionManager?.setValue(LIPSYNC.MOUTH_OPEN_PRESET, wantMouth);
-    } catch {}
+    const vw = vowelWeightsRef?.current;
+    let vowelsChanged = false;
+    if (vw) {
+      const prevV = lastVowelsRef.current;
+      for (const preset of LIPSYNC.VOWEL_PRESETS) {
+        const val = vw[preset];
+        if (Math.abs(val - prevV[preset]) > 0.004) {
+          vowelsChanged = true;
+        }
+        prevV[preset] = val;
+        try {
+          vrm.expressionManager?.setValue(preset, val);
+        } catch {}
+      }
+    } else {
+      try {
+        vrm.expressionManager?.setValue(LIPSYNC.MOUTH_OPEN_PRESET, wantMouth);
+      } catch {}
+    }
 
     let wantBlink = lastBlinkRef.current;
     if (autoBlinkEnabled) {
@@ -278,6 +297,7 @@ export function VRMAvatar(props: VRMAvatarProps) {
     // influences rewritten) when the target weights actually move.
     const expressionsDirty =
       faceChanged ||
+      vowelsChanged ||
       Math.abs(wantMouth - lastMouthRef.current) > 0.004 ||
       Math.abs(wantBlink - lastBlinkRef.current) > 0.004;
     lastMouthRef.current = wantMouth;

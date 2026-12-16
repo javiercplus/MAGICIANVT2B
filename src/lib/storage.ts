@@ -3,6 +3,7 @@ export interface SavedConfig {
   captureOutside?: boolean;
   globalTracking?: boolean;
   micEnabled?: boolean;
+  micVolume?: number;
   autoBlinkEnabled?: boolean;
   randomEyesEnabled?: boolean;
   randomEyesIntensity?: number;

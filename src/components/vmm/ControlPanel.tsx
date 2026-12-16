@@ -10,7 +10,7 @@ import {
 import { cn } from '@/lib/utils';
 import { LightSlider, ToggleRow, StatusPill, type VrmStatus } from './controls';
 import {
-  CAMERA, ZOOM,
+  CAMERA, ZOOM, LIPSYNC,
   type LightingConfig, type AdjustConfig,
   type ToneMappingMode,
 } from '@/lib/vrm/constants';
@@ -31,6 +31,7 @@ interface ControlPanelProps {
   captureOutside: boolean;
   globalTracking: boolean;
   micEnabled: boolean;
+  micVolume: number;
   autoBlinkEnabled: boolean;
   randomEyesEnabled: boolean;
   randomEyesIntensity: number;
@@ -53,6 +54,7 @@ interface ControlPanelProps {
   onCaptureOutsideToggle: (v: boolean) => void;
   onGlobalTrackingToggle: (v: boolean) => void;
   onMicToggle: (v: boolean) => void;
+  onMicVolumeChange: (v: number) => void;
   onAutoBlinkToggle: (v: boolean) => void;
   onRandomEyesToggle: (v: boolean) => void;
   onRandomEyesIntensityChange: (v: number) => void;
@@ -80,12 +82,12 @@ function formatDuration(sec: number): string {
 export function ControlPanel(props: ControlPanelProps) {
   const {
     vrmName, vrmStatus, vrmError,
-    gazeEnabled, captureOutside, globalTracking, micEnabled, autoBlinkEnabled, randomEyesEnabled, randomEyesIntensity, idleSwayEnabled, idleSwayIntensity, greenScreen, chromaColor, hasBackground,
+    gazeEnabled, captureOutside, globalTracking, micEnabled, micVolume, autoBlinkEnabled, randomEyesEnabled, randomEyesIntensity, idleSwayEnabled, idleSwayIntensity, greenScreen, chromaColor, hasBackground,
     micLevel, micReady, micError,
     isRecording, recordingSec,
     lighting, adjust, zoom,
     fov, orthographic,
-    onGazeToggle, onCaptureOutsideToggle, onGlobalTrackingToggle, onMicToggle, onAutoBlinkToggle, onRandomEyesToggle, onRandomEyesIntensityChange, onIdleSwayToggle, onIdleSwayIntensityChange, onGreenScreenToggle, onChromaColorChange,
+    onGazeToggle, onCaptureOutsideToggle, onGlobalTrackingToggle, onMicToggle, onMicVolumeChange, onAutoBlinkToggle, onRandomEyesToggle, onRandomEyesIntensityChange, onIdleSwayToggle, onIdleSwayIntensityChange, onGreenScreenToggle, onChromaColorChange,
     onLightingChange, onAdjustChange, onZoomChange,
     onFovChange, onOrthographicToggle, onResetView,
     onPickBackground, onClearBackground, onRecordToggle,
@@ -235,10 +237,23 @@ export function ControlPanel(props: ControlPanelProps) {
               <ToggleRow
                 icon={<Mic className="w-3.5 h-3.5" />}
                 label="LipSync (Mic)"
-                description="Mouth open from mic amplitude."
+                description="Natural vowel articulation from mic."
                 checked={micEnabled}
                 onCheckedChange={onMicToggle}
               />
+              {micEnabled && (
+                <div className="pl-4 pt-1">
+                  <LightSlider
+                    label="Mic Volume"
+                    value={micVolume}
+                    min={LIPSYNC.MIC_VOLUME_MIN}
+                    max={LIPSYNC.MIC_VOLUME_MAX}
+                    step={0.05}
+                    percent
+                    onChange={onMicVolumeChange}
+                  />
+                </div>
+              )}
               <ToggleRow
                 icon={<Eye className="w-3.5 h-3.5" />}
                 label="Auto Blink"

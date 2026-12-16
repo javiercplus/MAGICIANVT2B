@@ -44,17 +44,37 @@ export const DRAG = {
   SENSITIVITY: 0.002,
 } as const;
 
+export interface VowelWeights {
+  aa: number;
+  ih: number;
+  ou: number;
+  ee: number;
+  oh: number;
+}
+
+export const ZERO_VOWEL_WEIGHTS: VowelWeights = {
+  aa: 0,
+  ih: 0,
+  ou: 0,
+  ee: 0,
+  oh: 0,
+};
+
 export const LIPSYNC = {
   TRANSITION_CURVE_END_TIME: 0.1,
   CANCEL_SPEED: 8.0,
   WEIGHT_THRESHOLD: 0.02,
-  DB_MIN: -40,
-  DB_MAX: -20,
-  VOLUME_FACTOR_CLAMP_MIN: 0.3,
-  // Smoothing rates (per second). Attack opens the mouth quickly when sound
-  // arrives; release lets it close slowly/smoothly over a few seconds.
-  ATTACK_SPEED: 14.0,
-  RELEASE_SPEED: 13.0,
+  DB_MIN: -46,
+  DB_MAX: -14,
+  RESPONSE_EXPONENT: 1.35,
+  DEFAULT_MIC_VOLUME: 0.85,
+  MIC_VOLUME_MIN: 0.1,
+  MIC_VOLUME_MAX: 1.5,
+  // Smoothing rates (per second). Fast attack for crisp syllable onsets,
+  // gentler release so the mouth closes naturally between words.
+  ATTACK_SPEED: 20.0,
+  RELEASE_SPEED: 10.5,
+  VOWEL_LERP_SPEED: 14.0,
   VOWEL_PRESETS: ['aa', 'ee', 'ih', 'oh', 'ou'] as const,
   MOUTH_OPEN_PRESET: 'aa',
 } as const;
