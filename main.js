@@ -460,10 +460,11 @@ function setupGlobalCursor() {
     stop(sender.id);
     if (!enabled) return;
 
-    // Fallback polling timer for when the Go daemon is inactive/unavailable.
+    // Fallback polling timer for when the Go daemon is inactive/unavailable
+    // or has not emitted any coordinates yet (e.g. ABS-only touchpad).
     const timer = setInterval(() => {
       if (sender.isDestroyed()) { stop(sender.id); return; }
-      if (mouseDaemon.active) return;
+      if (mouseDaemon.active && mouseDaemon.mode) return;
       const pos = readGlobalCursor(sender);
       if (pos) sender.send('gaze:cursor', pos);
     }, 16);

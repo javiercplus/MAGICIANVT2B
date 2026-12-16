@@ -16,7 +16,7 @@ import {
 import {
   SCENE, ZOOM, CAMERA, GREEN_SCREEN, LIGHTING,
   type LightingConfig, type AdjustConfig, type ShaderConfig, type OptimizationConfig, type Telemetry,
-  type WindConfig, type MToonConfig, type ModelRotation, type GazeTarget, type CameraHome,
+  type WindConfig, type MToonConfig, type ModelRotation, type GazeTarget, type CameraHome, type VowelWeights,
 } from '@/lib/vrm/constants';
 import type { LoadVRMResult } from '@/lib/vrm/loadVRM';
 
@@ -38,6 +38,7 @@ interface VRMSceneProps {
   gazeDesiredRef: React.RefObject<GazeTarget>;
   gazeCurrentRef: React.RefObject<GazeTarget>;
   mouthValueRef: React.RefObject<number>;
+  vowelWeightsRef?: React.RefObject<VowelWeights>;
   avatarOffsetRef: React.RefObject<THREE.Vector3>;
   faceWeights: Record<string, number>;
   rotationRef: React.RefObject<ModelRotation>;
@@ -325,7 +326,7 @@ function VmcBridge({ vmcConfig }: { vmcConfig: VmcConfig }) {
 export function VRMScene(props: VRMSceneProps) {
   const {
     vrmUrl, gazeEnabled, autoBlinkEnabled, randomEyesEnabled, randomEyesIntensity, idleSwayEnabled, idleSwayIntensity,
-    gazeDesiredRef, gazeCurrentRef, mouthValueRef, avatarOffsetRef, faceWeights, rotationRef, cameraHomeRef,
+    gazeDesiredRef, gazeCurrentRef, mouthValueRef, vowelWeightsRef, avatarOffsetRef, faceWeights, rotationRef, cameraHomeRef,
     greenScreen = false, chromaColor = GREEN_SCREEN.COLOR, backgroundImageUrl = null,
     lighting, adjust, shader, optimization, mtoon, wind,
     zoom, fov, orthographic, vmcConfig, meshVisibility, onZoomChange,
@@ -386,7 +387,7 @@ export function VRMScene(props: VRMSceneProps) {
         rotationRef={rotationRef}
         cameraHomeRef={cameraHomeRef}
         gazeDesiredRef={gazeDesiredRef} gazeCurrentRef={gazeCurrentRef}
-        mouthValueRef={mouthValueRef} avatarOffsetRef={avatarOffsetRef}
+        mouthValueRef={mouthValueRef} vowelWeightsRef={vowelWeightsRef} avatarOffsetRef={avatarOffsetRef}
         faceWeights={faceWeights}
         onLoaded={onLoaded} onError={onError}
       />

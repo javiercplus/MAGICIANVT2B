@@ -63,12 +63,57 @@ func runTracker(ctx context.Context, rate int, emitter *Emitter) error {
 // === Linux evdev backend (Wayland + X11) =====================================
 
 const (
-	evSyn     = 0x00
-	evRel     = 0x02
-	synReport = 0x00
-	relX      = 0x00
-	relY      = 0x01
+	evSyn           = 0x00
+	evKey           = 0x01
+	evRel           = 0x02
+	evAbs           = 0x03
+	synReport       = 0x00
+	relX            = 0x00
+	relY            = 0x01
+	absX            = 0x00
+	absY            = 0x01
+	absMtSlot       = 0x2f
+	absMtPosX       = 0x35
+	absMtPosY       = 0x36
+	absMtTrackingID = 0x39
+	btnTouch        = 0x14a
 )
+
+type inputAbsInfo struct {
+	Value      int32
+	Minimum    int32
+	Maximum    int32
+	Fuzz       int32
+	Flat       int32
+	Resolution int32
+}
+
+func eviocgabs(abs uint32) uintptr {
+	const iocRead = 2
+	size := unsafe.Sizeof(inputAbsInfo{})
+	return (iocRead << 30) | (size << 16) | (uintptr('E') << 8) | uintptr(0x40+abs)
+}
+
+func getAbsSpan(fd uintptr, abs uint32) float64 {
+	var info inputAbsInfo
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, fd, eviocgabs(abs), uintptr(unsafe.Pointer(&info)))
+	if errno != 0 {
+		return 0
+	}
+	span := float64(info.Maximum - info.Minimum)
+	if span <= 0 {
+		return 0
+	}
+	return span
+}
+
+func hasBit(bits []byte, bit uint) bool {
+	idx := bit / 8
+	if int(idx) >= len(bits) {
+		return false
+	}
+	return bits[idx]&(1<<(bit%8)) != 0
+}
 
 type inputEvent struct {
 	Time  syscall.Timeval
@@ -106,28 +151,85 @@ func isRelativeMouse(fd uintptr) bool {
 	return (relBits[0] & ((1 << relX) | (1 << relY))) == ((1 << relX) | (1 << relY))
 }
 
-func openMouseDevices() ([]*os.File, bool) {
+func isAbsoluteTouchpad(fd uintptr) (ok bool, hasMT bool, spanX float64, spanY float64) {
+	var evBits [8]byte
+	if err := ioctlBytes(fd, eviocgbit(0, uintptr(len(evBits))), evBits[:]); err != nil {
+		return false, false, 0, 0
+	}
+	if !hasBit(evBits[:], evAbs) || !hasBit(evBits[:], evKey) {
+		return false, false, 0, 0
+	}
+
+	var absBits [8]byte
+	if err := ioctlBytes(fd, eviocgbit(evAbs, uintptr(len(absBits))), absBits[:]); err != nil {
+		return false, false, 0, 0
+	}
+	if hasBit(absBits[:], absMtPosX) && hasBit(absBits[:], absMtPosY) {
+		return true, true, getAbsSpan(fd, absMtPosX), getAbsSpan(fd, absMtPosY)
+	}
+	if hasBit(absBits[:], absX) && hasBit(absBits[:], absY) {
+		return true, false, getAbsSpan(fd, absX), getAbsSpan(fd, absY)
+	}
+	return false, false, 0, 0
+}
+
+type evdevDevice struct {
+	path   string
+	file   *os.File
+	isAbs  bool
+	hasMT  bool
+	scaleX float64
+	scaleY float64
+}
+
+func tryOpenMouseDevice(path string) (evdevDevice, bool, bool) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		permDenied := errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES)
+		return evdevDevice{}, false, permDenied
+	}
+	if isRelativeMouse(uintptr(fd)) {
+		return evdevDevice{path: path, file: os.NewFile(uintptr(fd), path)}, true, false
+	}
+	if ok, hasMT, spanX, spanY := isAbsoluteTouchpad(uintptr(fd)); ok {
+		sx := 1.0
+		sy := 1.0
+		if spanX > 0 {
+			sx = 1200.0 / spanX
+		}
+		if spanY > 0 {
+			sy = 800.0 / spanY
+		}
+		return evdevDevice{
+			path:   path,
+			file:   os.NewFile(uintptr(fd), path),
+			isAbs:  true,
+			hasMT:  hasMT,
+			scaleX: sx,
+			scaleY: sy,
+		}, true, false
+	}
+	_ = syscall.Close(fd)
+	return evdevDevice{}, false, false
+}
+
+func openMouseDevices() ([]evdevDevice, bool) {
 	matches, err := filepath.Glob("/dev/input/event*")
 	if err != nil || len(matches) == 0 {
 		return nil, false
 	}
 	sort.Strings(matches)
 
-	var devices []*os.File
+	var devices []evdevDevice
 	sawPermDenied := false
 
 	for _, path := range matches {
-		fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NONBLOCK, 0)
-		if err != nil {
-			if errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EACCES) {
-				sawPermDenied = true
-			}
-			continue
+		dev, ok, permDenied := tryOpenMouseDevice(path)
+		if permDenied {
+			sawPermDenied = true
 		}
-		if isRelativeMouse(uintptr(fd)) {
-			devices = append(devices, os.NewFile(uintptr(fd), path))
-		} else {
-			_ = syscall.Close(fd)
+		if ok {
+			devices = append(devices, dev)
 		}
 	}
 	return devices, sawPermDenied
@@ -147,11 +249,11 @@ func runEvdevTracker(ctx context.Context, rate int, emitter *Emitter) error {
 		if sawPermDenied {
 			return errors.New("permission denied on /dev/input/event* (add user to 'input' group)")
 		}
-		return errors.New("no relative mouse devices found in /dev/input/event*")
+		return errors.New("no mouse or touchpad devices found in /dev/input/event*")
 	}
 	defer func() {
 		for _, dev := range devices {
-			_ = dev.Close()
+			_ = dev.file.Close()
 		}
 	}()
 
@@ -172,30 +274,94 @@ func runEvdevTracker(ctx context.Context, rate int, emitter *Emitter) error {
 		defer wg.Done()
 		buf := make([]byte, eventSize*32)
 		type devState struct {
-			fd    int
-			curDX int
-			curDY int
+			path       string
+			file       *os.File
+			fd         int
+			dead       bool
+			isAbs      bool
+			hasMT      bool
+			scaleX     float64
+			scaleY     float64
+			curDX      int
+			curDY      int
+			slot       int
+			hasPrev    bool
+			prevX      int32
+			prevY      int32
+			absX       int32
+			absY       int32
+			dirtyX     bool
+			dirtyY     bool
+			fracX      float64
+			fracY      float64
 		}
 		states := make([]devState, 0, len(devices))
+		knownPaths := make(map[string]bool, len(devices))
 		maxFD := 0
-		for _, dev := range devices {
-			fd := int(dev.Fd())
+		addDevice := func(dev evdevDevice) {
+			fd := int(dev.file.Fd())
 			if fd >= 1024 {
-				continue
+				_ = dev.file.Close()
+				return
 			}
 			if fd > maxFD {
 				maxFD = fd
 			}
-			states = append(states, devState{fd: fd})
+			knownPaths[dev.path] = true
+			states = append(states, devState{
+				path:   dev.path,
+				file:   dev.file,
+				fd:     fd,
+				isAbs:  dev.isAbs,
+				hasMT:  dev.hasMT,
+				scaleX: dev.scaleX,
+				scaleY: dev.scaleY,
+			})
+		}
+		for _, dev := range devices {
+			addDevice(dev)
 		}
 		if len(states) == 0 {
 			return
 		}
-
-		for ctx.Err() == nil {
-			var readSet syscall.FdSet
+		defer func() {
 			for _, st := range states {
-				fdSet(st.fd, &readSet)
+				if !st.dead && st.file != nil {
+					_ = st.file.Close()
+				}
+			}
+		}()
+
+		lastScan := time.Now()
+		for ctx.Err() == nil {
+			// Periodically rescan for hot-plugged USB / Bluetooth mice.
+			if time.Since(lastScan) >= 2*time.Second {
+				lastScan = time.Now()
+				if matches, err := filepath.Glob("/dev/input/event*"); err == nil {
+					for _, path := range matches {
+						if knownPaths[path] {
+							continue
+						}
+						if dev, ok, _ := tryOpenMouseDevice(path); ok {
+							addDevice(dev)
+						} else {
+							knownPaths[path] = true
+						}
+					}
+				}
+			}
+
+			var readSet syscall.FdSet
+			activeCount := 0
+			for _, st := range states {
+				if !st.dead {
+					fdSet(st.fd, &readSet)
+					activeCount++
+				}
+			}
+			if activeCount == 0 {
+				time.Sleep(200 * time.Millisecond)
+				continue
 			}
 			tv := syscall.Timeval{Sec: 0, Usec: 50000} // 50ms timeout so ctx cancellation exits promptly
 			nReady, err := syscall.Select(maxFD+1, &readSet, nil, nil, &tv)
@@ -211,7 +377,7 @@ func runEvdevTracker(ctx context.Context, rate int, emitter *Emitter) error {
 
 			for i := range states {
 				st := &states[i]
-				if !fdIsSet(st.fd, &readSet) {
+				if st.dead || !fdIsSet(st.fd, &readSet) {
 					continue
 				}
 				for {
@@ -219,6 +385,12 @@ func runEvdevTracker(ctx context.Context, rate int, emitter *Emitter) error {
 					if err != nil {
 						if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EWOULDBLOCK) {
 							break
+						}
+						st.dead = true
+						delete(knownPaths, st.path)
+						if st.file != nil {
+							_ = st.file.Close()
+							st.file = nil
 						}
 						break
 					}
@@ -228,19 +400,86 @@ func runEvdevTracker(ctx context.Context, rate int, emitter *Emitter) error {
 					for offset := 0; offset+eventSize <= n; offset += eventSize {
 						ev := *(*inputEvent)(unsafe.Pointer(&buf[offset]))
 						switch ev.Type {
+						case evKey:
+							if st.isAbs && !st.hasMT && ev.Code == btnTouch && ev.Value == 0 {
+								st.hasPrev = false
+								st.dirtyX = false
+								st.dirtyY = false
+								st.fracX = 0
+								st.fracY = 0
+							}
 						case evRel:
 							if ev.Code == relX {
 								st.curDX += int(ev.Value)
 							} else if ev.Code == relY {
 								st.curDY += int(ev.Value)
 							}
+						case evAbs:
+							if st.isAbs {
+								if st.hasMT {
+									switch ev.Code {
+									case absMtSlot:
+										st.slot = int(ev.Value)
+									case absMtTrackingID:
+										if st.slot == 0 && ev.Value < 0 {
+											st.hasPrev = false
+											st.dirtyX = false
+											st.dirtyY = false
+											st.fracX = 0
+											st.fracY = 0
+										}
+									case absMtPosX:
+										if st.slot == 0 {
+											st.absX = ev.Value
+											st.dirtyX = true
+										}
+									case absMtPosY:
+										if st.slot == 0 {
+											st.absY = ev.Value
+											st.dirtyY = true
+										}
+									}
+								} else {
+									if ev.Code == absX {
+										st.absX = ev.Value
+										st.dirtyX = true
+									} else if ev.Code == absY {
+										st.absY = ev.Value
+										st.dirtyY = true
+									}
+								}
+							}
 						case evSyn:
-							if ev.Code == synReport && (st.curDX != 0 || st.curDY != 0) {
-								mu.Lock()
-								pendingDX += st.curDX
-								pendingDY += st.curDY
-								mu.Unlock()
-								st.curDX, st.curDY = 0, 0
+							if ev.Code == synReport {
+								if st.isAbs && (st.dirtyX || st.dirtyY) {
+									if st.hasPrev {
+										rawDX := float64(st.absX-st.prevX) * st.scaleX
+										rawDY := float64(st.absY-st.prevY) * st.scaleY
+										// Ignore large jumps from palm rejection or finger swaps.
+										if rawDX > -250 && rawDX < 250 && rawDY > -250 && rawDY < 250 {
+											st.fracX += rawDX
+											st.fracY += rawDY
+											idx := int(st.fracX)
+											idy := int(st.fracY)
+											st.fracX -= float64(idx)
+											st.fracY -= float64(idy)
+											st.curDX += idx
+											st.curDY += idy
+										}
+									}
+									st.prevX = st.absX
+									st.prevY = st.absY
+									st.hasPrev = true
+									st.dirtyX = false
+									st.dirtyY = false
+								}
+								if st.curDX != 0 || st.curDY != 0 {
+									mu.Lock()
+									pendingDX += st.curDX
+									pendingDY += st.curDY
+									mu.Unlock()
+									st.curDX, st.curDY = 0, 0
+								}
 							}
 						}
 					}
