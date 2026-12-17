@@ -85,13 +85,19 @@ if (!relaunchedOnX11) {
   // This is what makes the separate Vulkan AppImage behave differently from
   // the OpenGL one without needing runtime flags from the user.
   if (GPU_BACKEND === 'vulkan') {
-    app.commandLine.appendSwitch('enable-features', 'Vulkan,DefaultANGLEVulkan,VulkanFromANGLE');
-    app.commandLine.appendSwitch('use-gl', 'angle');
-    app.commandLine.appendSwitch('use-angle', 'vulkan');
     app.commandLine.appendSwitch('ignore-gpu-blocklist');
     app.commandLine.appendSwitch('enable-unsafe-webgpu');
+    app.commandLine.appendSwitch('use-gl', 'angle');
     if (process.platform === 'linux') {
+      // Electron 44 / Chromium 144 ANGLE-Vulkan on Linux fails WebGL SharedImage
+      // DMA-BUF import (DmaBufImageSiblingVkLinux error -8) on both NVIDIA and
+      // Intel, crashing the renderer. Route WebGL through ANGLE GL while keeping
+      // WebGPU (Vulkan) and NVIDIA blocklist/sandbox workarounds enabled.
+      app.commandLine.appendSwitch('use-angle', 'gl');
       app.commandLine.appendSwitch('disable-gpu-sandbox');
+    } else {
+      app.commandLine.appendSwitch('enable-features', 'Vulkan,DefaultANGLEVulkan,VulkanFromANGLE');
+      app.commandLine.appendSwitch('use-angle', 'vulkan');
     }
   }
 
