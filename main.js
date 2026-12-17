@@ -342,7 +342,9 @@ function startMouseDaemon() {
         const maxH = primary ? primary.bounds.height : 1080;
 
         const firstSub = mouseDaemon.subscribers.values().next().value;
-        const win = firstSub ? BrowserWindow.fromWebContents(firstSub.sender) : BrowserWindow.getAllWindows()[0];
+        const win = firstSub && !firstSub.sender.isDestroyed()
+          ? BrowserWindow.fromWebContents(firstSub.sender)
+          : BrowserWindow.getAllWindows().find((w) => !w.isDestroyed());
         const b = win && !win.isDestroyed() ? win.getBounds() : { x: 0, y: 0, width: 1280, height: 720 };
 
         if (mouseDaemon.relLocalX === null || mouseDaemon.relLocalY === null) {
@@ -412,6 +414,7 @@ function stopMouseDaemon() {
 }
 
 function readGlobalCursor(sender) {
+  if (!sender || sender.isDestroyed()) return null;
   const win = BrowserWindow.fromWebContents(sender);
   return getCursorForWindow(win);
 }
