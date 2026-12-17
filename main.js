@@ -85,9 +85,14 @@ if (!relaunchedOnX11) {
   // This is what makes the separate Vulkan AppImage behave differently from
   // the OpenGL one without needing runtime flags from the user.
   if (GPU_BACKEND === 'vulkan') {
-    app.commandLine.appendSwitch('enable-features', 'Vulkan');
+    app.commandLine.appendSwitch('enable-features', 'Vulkan,DefaultANGLEVulkan,VulkanFromANGLE');
+    app.commandLine.appendSwitch('use-gl', 'angle');
     app.commandLine.appendSwitch('use-angle', 'vulkan');
+    app.commandLine.appendSwitch('ignore-gpu-blocklist');
     app.commandLine.appendSwitch('enable-unsafe-webgpu');
+    if (process.platform === 'linux') {
+      app.commandLine.appendSwitch('disable-gpu-sandbox');
+    }
   }
 
   protocol.registerSchemesAsPrivileged([
